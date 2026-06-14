@@ -1,0 +1,301 @@
+"""
+Task-01: Linear Regression – House Price Prediction
+Dataset  : Kaggle House Prices – Advanced Regression Techniques
+Features : GrLivArea (sq ft), BedroomAbvGr (bedrooms), FullBath + HalfBath (bathrooms)
+Target   : SalePrice
+"""
+
+# ─────────────────────────────────────────────
+# 1. Imports
+# ─────────────────────────────────────────────
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.gridspec as gridspec
+import seaborn as sns
+import warnings
+warnings.filterwarnings("ignore")
+
+from sklearn.linear_model    import LinearRegression
+from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.preprocessing   import StandardScaler
+from sklearn.metrics         import mean_absolute_error, mean_squared_error, r2_score
+
+SEED = 42
+np.random.seed(SEED)
+
+# ─────────────────────────────────────────────
+# 2. Synthetic Dataset  (mirrors Kaggle structure)
+# ─────────────────────────────────────────────
+n = 1_000
+
+bedrooms  = np.random.choice([1, 2, 3, 4, 5], n, p=[0.05, 0.20, 0.45, 0.25, 0.05])
+full_bath = np.random.choice([1, 2, 3],        n, p=[0.30, 0.55, 0.15])
+half_bath = np.random.choice([0, 1],           n, p=[0.55, 0.45])
+
+# GrLivArea correlates naturally with bedrooms
+gr_liv_area = (bedrooms * 250 + full_bath * 150
+               + np.random.normal(0, 150, n)).clip(400, 4_500).astype(int)
+
+bathrooms = full_bath + 0.5 * half_bath          # composite bathroom count
+
+# Price formula  (realistic coefficients)
+noise      = np.random.normal(0, 15_000, n)
+sale_price = (50_000
+              + 95  * gr_liv_area
+              + 8_000  * bedrooms
+              + 12_000 * bathrooms
+              + noise).clip(50_000, 800_000).astype(int)
+
+df = pd.DataFrame({
+    "GrLivArea"    : gr_liv_area,
+    "BedroomAbvGr" : bedrooms,
+    "FullBath"     : full_bath,
+    "HalfBath"     : half_bath,
+    "Bathrooms"    : bathrooms,
+    "SalePrice"    : sale_price,
+})
+
+print("=" * 60)
+print("  HOUSE PRICE PREDICTION – LINEAR REGRESSION")
+print("=" * 60)
+print(f"\nDataset shape : {df.shape}")
+print("\nFirst 5 rows:")
+print(df.head().to_string(index=False))
+
+# ─────────────────────────────────────────────
+# 3. Exploratory Data Analysis
+# ─────────────────────────────────────────────
+print("\n── Descriptive Statistics ──────────────────────────────")
+print(df.describe().round(2).to_string())
+
+print("\n── Correlation with SalePrice ──────────────────────────")
+print(df.corr()["SalePrice"].drop("SalePrice").sort_values(ascending=False).round(4))
+
+# ─────────────────────────────────────────────
+# 4. Feature / Target Split
+# ─────────────────────────────────────────────
+FEATURES = ["GrLivArea", "BedroomAbvGr", "Bathrooms"]
+TARGET   = "SalePrice"
+
+X = df[FEATURES]
+y = df[TARGET]
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.20, random_state=SEED
+)
+
+print(f"\nTrain samples : {len(X_train)}  |  Test samples : {len(X_test)}")
+
+# ─────────────────────────────────────────────
+# 5. Feature Scaling
+# ─────────────────────────────────────────────
+scaler  = StandardScaler()
+X_train_scaled = scaler.fit_transform(X_train)
+X_test_scaled  = scaler.transform(X_test)
+
+# ─────────────────────────────────────────────
+# 6. Model Training
+# ─────────────────────────────────────────────
+model = LinearRegression()
+model.fit(X_train_scaled, y_train)
+
+print("\n── Model Coefficients ──────────────────────────────────")
+print(f"  Intercept : ${model.intercept_:,.2f}")
+for feat, coef in zip(FEATURES, model.coef_):
+    print(f"  {feat:<18}: ${coef:>10,.2f}")
+
+# ─────────────────────────────────────────────
+# 7. Predictions & Metrics
+# ─────────────────────────────────────────────
+y_pred_train = model.predict(X_train_scaled)
+y_pred_test  = model.predict(X_test_scaled)
+
+def metrics(y_true, y_pred, label):
+    mae  = mean_absolute_error(y_true, y_pred)
+    rmse = np.sqrt(mean_squared_error(y_true, y_pred))
+    r2   = r2_score(y_true, y_pred)
+    mape = np.mean(np.abs((y_true - y_pred) / y_true)) * 100
+    print(f"\n── {label} Metrics ─────────────────────────────────────")
+    print(f"  MAE  : ${mae:>12,.2f}")
+    print(f"  RMSE : ${rmse:>12,.2f}")
+    print(f"  R²   :  {r2:>11.4f}")
+    print(f"  MAPE :  {mape:>10.2f}%")
+    return {"MAE": mae, "RMSE": rmse, "R2": r2, "MAPE": mape}
+
+train_m = metrics(y_train, y_pred_train, "Train")
+test_m  = metrics(y_test,  y_pred_test,  "Test")
+
+# Cross-validation
+cv_r2 = cross_val_score(
+    LinearRegression(), X_train_scaled, y_train, cv=5, scoring="r2"
+)
+print(f"\n── 5-Fold Cross-Validation R² ──────────────────────────")
+print(f"  Scores : {np.round(cv_r2, 4)}")
+print(f"  Mean   : {cv_r2.mean():.4f}  ±  {cv_r2.std():.4f}")
+
+# ─────────────────────────────────────────────
+# 8. Sample Predictions
+# ─────────────────────────────────────────────
+samples = pd.DataFrame({
+    "GrLivArea"    : [1_200, 2_000, 3_500],
+    "BedroomAbvGr" : [2,     3,     5],
+    "Bathrooms"    : [1,     2,     3],
+})
+samples_scaled = scaler.transform(samples)
+preds = model.predict(samples_scaled)
+
+print("\n── Sample Predictions ──────────────────────────────────")
+print(f"  {'Sq Ft':>6}  {'Beds':>4}  {'Baths':>5}  {'Predicted Price':>16}")
+print("  " + "-"*40)
+for i, row in samples.iterrows():
+    print(f"  {int(row.GrLivArea):>6}  {int(row.BedroomAbvGr):>4}  {row.Bathrooms:>5.1f}  ${preds[i]:>14,.0f}")
+
+# ─────────────────────────────────────────────
+# 9. Visualisations
+# ─────────────────────────────────────────────
+PALETTE = {
+    "bg"     : "#0F1117",
+    "panel"  : "#1A1D27",
+    "accent" : "#6C63FF",
+    "gold"   : "#F5A623",
+    "red"    : "#FF6B6B",
+    "text"   : "#E8E8F0",
+    "sub"    : "#9B9BB4",
+    "grid"   : "#2A2D3E",
+}
+
+plt.rcParams.update({
+    "figure.facecolor" : PALETTE["bg"],
+    "axes.facecolor"   : PALETTE["panel"],
+    "axes.edgecolor"   : PALETTE["grid"],
+    "axes.labelcolor"  : PALETTE["text"],
+    "xtick.color"      : PALETTE["sub"],
+    "ytick.color"      : PALETTE["sub"],
+    "text.color"       : PALETTE["text"],
+    "grid.color"       : PALETTE["grid"],
+    "grid.linewidth"   : 0.6,
+    "font.family"      : "DejaVu Sans",
+})
+
+fig = plt.figure(figsize=(18, 14))
+fig.patch.set_facecolor(PALETTE["bg"])
+gs  = gridspec.GridSpec(3, 3, figure=fig, hspace=0.45, wspace=0.38)
+
+# ── Helper ──────────────────────────────────
+def style_ax(ax, title):
+    ax.set_title(title, color=PALETTE["text"], fontsize=11, fontweight="bold", pad=10)
+    ax.tick_params(labelsize=8)
+    ax.grid(True, linestyle="--", alpha=0.4)
+
+# ── A: Actual vs Predicted ───────────────────
+ax_a = fig.add_subplot(gs[0, :2])
+ax_a.scatter(y_test, y_pred_test, alpha=0.55, s=25,
+             color=PALETTE["accent"], edgecolors="none")
+lim = [min(y_test.min(), y_pred_test.min()) - 10_000,
+       max(y_test.max(), y_pred_test.max()) + 10_000]
+ax_a.plot(lim, lim, color=PALETTE["gold"], lw=2, ls="--", label="Perfect fit")
+ax_a.set_xlim(lim); ax_a.set_ylim(lim)
+ax_a.set_xlabel("Actual Price ($)"); ax_a.set_ylabel("Predicted Price ($)")
+ax_a.legend(fontsize=8, framealpha=0.2)
+style_ax(ax_a, "Actual vs Predicted Sale Price")
+ax_a.text(0.04, 0.92, f"R² = {test_m['R2']:.4f}", transform=ax_a.transAxes,
+          color=PALETTE["gold"], fontsize=10, fontweight="bold")
+
+# ── B: Residuals ─────────────────────────────
+ax_b = fig.add_subplot(gs[0, 2])
+residuals = y_test.values - y_pred_test
+ax_b.scatter(y_pred_test, residuals, alpha=0.55, s=22,
+             color=PALETTE["gold"], edgecolors="none")
+ax_b.axhline(0, color=PALETTE["red"], lw=1.5, ls="--")
+ax_b.set_xlabel("Predicted Price ($)"); ax_b.set_ylabel("Residual ($)")
+style_ax(ax_b, "Residual Plot")
+
+# ── C: Residual Distribution ─────────────────
+ax_c = fig.add_subplot(gs[1, 0])
+ax_c.hist(residuals, bins=35, color=PALETTE["accent"],
+          edgecolor=PALETTE["bg"], alpha=0.85)
+ax_c.axvline(0, color=PALETTE["red"], lw=1.5, ls="--")
+ax_c.set_xlabel("Residual ($)"); ax_c.set_ylabel("Count")
+style_ax(ax_c, "Residual Distribution")
+
+# ── D: Feature Correlations ───────────────────
+ax_d = fig.add_subplot(gs[1, 1])
+corr = df[FEATURES + [TARGET]].corr()
+mask = np.zeros_like(corr, dtype=bool); mask[np.triu_indices_from(mask, k=1)] = True
+sns.heatmap(corr, ax=ax_d, annot=True, fmt=".2f", cmap="coolwarm",
+            linewidths=0.5, linecolor=PALETTE["bg"],
+            annot_kws={"size": 8}, cbar_kws={"shrink": 0.8})
+ax_d.set_title("Feature Correlation Matrix", color=PALETTE["text"],
+               fontsize=11, fontweight="bold", pad=10)
+ax_d.tick_params(labelsize=7)
+
+# ── E: GrLivArea vs SalePrice ─────────────────
+ax_e = fig.add_subplot(gs[1, 2])
+ax_e.scatter(df["GrLivArea"], df["SalePrice"], alpha=0.35, s=18,
+             color=PALETTE["accent"], edgecolors="none")
+m, b  = np.polyfit(df["GrLivArea"], df["SalePrice"], 1)
+xr    = np.linspace(df["GrLivArea"].min(), df["GrLivArea"].max(), 200)
+ax_e.plot(xr, m*xr+b, color=PALETTE["gold"], lw=2)
+ax_e.set_xlabel("Living Area (sq ft)"); ax_e.set_ylabel("Sale Price ($)")
+style_ax(ax_e, "Living Area vs Sale Price")
+
+# ── F: Coefficient Bar Chart ──────────────────
+ax_f = fig.add_subplot(gs[2, 0])
+colors = [PALETTE["accent"] if c >= 0 else PALETTE["red"] for c in model.coef_]
+bars = ax_f.barh(FEATURES, model.coef_, color=colors, edgecolor=PALETTE["bg"])
+ax_f.axvline(0, color=PALETTE["text"], lw=0.8)
+ax_f.set_xlabel("Coefficient Value (scaled)")
+style_ax(ax_f, "Feature Coefficients")
+for bar, val in zip(bars, model.coef_):
+    ax_f.text(val + np.sign(val)*500, bar.get_y() + bar.get_height()/2,
+              f"${val:,.0f}", va="center", ha="left" if val >= 0 else "right",
+              fontsize=8, color=PALETTE["text"])
+
+# ── G: CV Scores ─────────────────────────────
+ax_g = fig.add_subplot(gs[2, 1])
+folds = [f"Fold {i+1}" for i in range(5)]
+bar_colors = [PALETTE["accent"] if v >= cv_r2.mean() else PALETTE["gold"] for v in cv_r2]
+ax_g.bar(folds, cv_r2, color=bar_colors, edgecolor=PALETTE["bg"])
+ax_g.axhline(cv_r2.mean(), color=PALETTE["red"], lw=2, ls="--",
+             label=f"Mean = {cv_r2.mean():.4f}")
+ax_g.set_ylabel("R² Score"); ax_g.set_ylim(0, 1)
+ax_g.legend(fontsize=8, framealpha=0.2)
+style_ax(ax_g, "5-Fold Cross-Validation R²")
+
+# ── H: Metrics Summary Card ───────────────────
+ax_h = fig.add_subplot(gs[2, 2])
+ax_h.axis("off")
+rows = [
+    ["Metric", "Train", "Test"],
+    ["R²",     f"{train_m['R2']:.4f}",   f"{test_m['R2']:.4f}"],
+    ["MAE",    f"${train_m['MAE']:,.0f}", f"${test_m['MAE']:,.0f}"],
+    ["RMSE",   f"${train_m['RMSE']:,.0f}",f"${test_m['RMSE']:,.0f}"],
+    ["MAPE",   f"{train_m['MAPE']:.2f}%", f"{test_m['MAPE']:.2f}%"],
+    ["CV R²",  f"{cv_r2.mean():.4f}",    f"±{cv_r2.std():.4f}"],
+]
+tbl = ax_h.table(cellText=rows[1:], colLabels=rows[0],
+                 loc="center", cellLoc="center")
+tbl.auto_set_font_size(False); tbl.set_fontsize(9)
+tbl.scale(1.3, 1.8)
+for (r, c), cell in tbl.get_celld().items():
+    cell.set_facecolor(PALETTE["panel"] if r % 2 == 0 else PALETTE["bg"])
+    cell.set_edgecolor(PALETTE["grid"])
+    cell.set_text_props(color=PALETTE["text"] if r > 0 else PALETTE["accent"],
+                        fontweight="bold" if r == 0 else "normal")
+ax_h.set_title("Model Performance Summary", color=PALETTE["text"],
+               fontsize=11, fontweight="bold", pad=12)
+
+# ── Super-title ──────────────────────────────
+fig.suptitle("Task-01  │  House Price Prediction  │  Linear Regression",
+             fontsize=15, fontweight="bold", color=PALETTE["text"],
+             y=0.98)
+
+out_path = "/mnt/user-data/outputs/house_price_linear_regression.png"
+plt.savefig(out_path, dpi=160, bbox_inches="tight",
+            facecolor=PALETTE["bg"])
+plt.close()
+print(f"\n✓ Dashboard saved → {out_path}")
+print("\n" + "=" * 60)
+print("  DONE")
+print("=" * 60)
